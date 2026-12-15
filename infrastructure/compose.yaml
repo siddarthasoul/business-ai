@@ -1,0 +1,124 @@
+name: business-ai
+
+x-backend-common: &backend-common
+  image: business-ai-backend:latest
+  env_file:
+    - ../backend/.env
+  environment:
+    NODE_ENV: production
+    PORT: 8000
+    DOCUMENT_STORAGE_DIR: /app/var/document-storage
+    AI_SERVICE_URL: http://ai-service:8001
+  init: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  networks:
+    - app-network
+
+services:
+  migrate:
+    image: business-ai-migrations:latest
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/backend.Dockerfile
+      target: migrations
+    env_file:
+      - ../backend/.env
+    environment:
+      NODE_ENV: production
+    restart: "no"
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - app-network
+
+  backend:
+    restart: unless-stopped
+    <<: *backend-common
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/backend.Dockerfile
+    command: [ "node", "dist/server.js" ]
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - document-storage:/app/var/document-storage
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ai-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "const net=require('node:net');const s=net.connect(8000,'127.0.0.1');s.on('connect',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    stop_grace_period: 15s
+
+  ai-service:
+    build:
+      context: ..
+      dockerfile: infrastructure/docker/ai-service.Dockerfile
+    image: business-ai-service:latest
+    env_file:
+      - ../ai-service/.env
+    environment:
+      NODE_ENV: production
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - app-network
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    stop_grace_period: 20s
+
+  ingestion-worker:
+    restart: unless-stopped
+    <<: *backend-common
+    command: [ "node", "dist/workers/ingestion-worker.main.js" ]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      ai-service:
+        condition: service_healthy
+    volumes:
+      - document-storage:/app/var/document-storage
+    stop_grace_period: 20s
+
+  outbox-worker:
+    restart: unless-stopped
+    <<: *backend-common
+    command: [ "node", "dist/workers/outbox-dispatcher.main.js" ]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  document-storage:

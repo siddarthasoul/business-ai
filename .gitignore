@@ -1,0 +1,41 @@
+
+# Environment secrets
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Dependencies
+node_modules/
+**/node_modules/
+.venv/
+**/.venv/
+venv/
+
+# Build output
+dist/
+**/dist/
+coverage/
+
+# Python cache and test output
+__pycache__/
+**/__pycache__/
+.pytest_cache/
+**/.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.py[cod]
+
+# Runtime data and local databases
+backend/var/document-storage/
+backend/dump.rdb
+*.rdb
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+
+# Allow safe environment templates
+!.env.example
+!**/.env.example
