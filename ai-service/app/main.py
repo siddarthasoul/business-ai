@@ -41,6 +41,54 @@ from app.services.vector_store import vector_store
 logger = logging.getLogger(__name__)
 
 
+
+def validate_site_context(body: dict) -> dict:
+    raw = body.get("site_context", {})
+
+    if not isinstance(raw, dict):
+        raise HTTPException(
+            status_code=422,
+            detail="Site context must be an object",
+        )
+
+    string_limits = {
+        "site_name": 100,
+        "site_description": 500,
+        "tagline": 200,
+        "current_page": 500,
+        "current_page_title": 200,
+    }
+
+    context = {}
+
+    for field, max_length in string_limits.items():
+        value = raw.get(field)
+
+        if value is None:
+            continue
+
+        if not isinstance(value, str) or len(value) > max_length:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid site context field: {field}",
+            )
+
+        context[field] = value.strip()
+
+    count = raw.get("published_article_count")
+
+    if count is not None:
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid published article count",
+            )
+
+        context["published_article_count"] = count
+
+    return context
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await run_in_threadpool(vector_store.ensure_collection)
@@ -253,6 +301,8 @@ async def answer(
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Invalid request body")
 
+    site_context = validate_site_context(body)
+
     query = body.get("query")
     knowledge_space_id = body.get("knowledge_space_id")
     current_version_ids = body.get("current_version_ids")
@@ -291,6 +341,7 @@ async def answer(
             generate_answer,
             query=query,
             chunks=retrieval["results"],
+            site_context=site_context,
         )
 
         return {
@@ -331,6 +382,7 @@ async def answer_stream(
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="Invalid request body")
 
+    site_context = validate_site_context(body)
     query = body.get("query")
     knowledge_space_id = body.get("knowledge_space_id")
     current_version_ids = body.get("current_version_ids")
@@ -404,6 +456,7 @@ async def answer_stream(
         answer_events = stream_answer(
             query=query,
             chunks=retrieval["results"],
+            site_context=site_context,
         )
 
         try:

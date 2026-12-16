@@ -15,12 +15,60 @@ const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 const AI_STREAM_TIMEOUT_MS = 120_000;
 const ANSWER_CACHE_TTL_SECONDS = 300;
 
+
+type SiteContext = {
+    site_name: string;
+    site_description: string;
+    tagline: string;
+    current_page?: string;
+    current_page_title?: string;
+};
+
+function createSiteContext(
+    knowledgeSpaceSlug: 'portfolio' | 'inkline',
+    body: Record<string, unknown>,
+): SiteContext {
+    const profiles = {
+        inkline: {
+            site_name: 'Inkline',
+            site_description:
+                'A publishing platform for articles, ideas, stories, and written content.',
+            tagline: 'Ideas worth your time. Stories worth remembering.',
+        },
+        portfolio: {
+            site_name: 'Personal Portfolio',
+            site_description:
+                'A personal portfolio showcasing software development projects, technical skills, and engineering work.',
+            tagline: 'Software development and engineering projects.',
+        },
+    };
+
+    const context: SiteContext = { ...profiles[knowledgeSpaceSlug] };
+
+    const currentPage = body.currentPage;
+    const currentPageTitle = body.currentPageTitle;
+
+    if (typeof currentPage === 'string' && currentPage.length <= 500) {
+        context.current_page = currentPage.trim();
+    }
+
+    if (
+        typeof currentPageTitle === 'string' &&
+        currentPageTitle.length <= 200
+    ) {
+        context.current_page_title = currentPageTitle.trim();
+    }
+
+    return context;
+}
+
 function createAnswerCacheKey(input: {
     knowledgeSpaceId: string;
     versionIds: string[];
     query: string;
     limit: number;
     candidateLimit: number;
+    siteContext: SiteContext;
 }): string {
     const normalized = input.query.trim().toLowerCase().replace(/\s+/g, ' ');
 
@@ -31,11 +79,13 @@ function createAnswerCacheKey(input: {
             query: normalized,
             limit: input.limit,
             candidateLimit: input.candidateLimit,
+            siteContext: input.siteContext,
         }))
         .digest('hex');
 
     return `rag:answer:${hash}`;
 }
+
 
 const ALLOWED_MIME_TYPES = new Set([
     'application/pdf',
@@ -1012,6 +1062,8 @@ serviceRouter.post('/retrieve', requireServiceAuth, aiRateLimit, async (req, res
         );
     }
 
+    const siteContext = createSiteContext(identity.knowledgeSpaceSlug, body);
+
     const versions = await pool.query<{ id: string }>(
         `
         SELECT version.id
@@ -1047,6 +1099,7 @@ serviceRouter.post('/retrieve', requireServiceAuth, aiRateLimit, async (req, res
                     current_version_ids: currentVersionIds,
                     limit,
                     candidate_limit: candidateLimit,
+                    site_context: siteContext,
                 }),
                 signal: AbortSignal.timeout(60_000),
             },
@@ -1102,6 +1155,7 @@ serviceRouter.post('/answer/stream', requireServiceAuth, aiRateLimit, async (req
     const query = body.query;
     const limit = body.limit ?? 5;
     const candidateLimit = body.candidateLimit ?? 30;
+    const siteContext = createSiteContext(identity.knowledgeSpaceSlug, body);
 
     if (typeof query !== 'string' || !query.trim() || query.length > 2000) {
         throw new ApiError(400, 'INVALID_QUERY', 'Query must contain 1–2000 characters');
@@ -1168,6 +1222,7 @@ serviceRouter.post('/answer/stream', requireServiceAuth, aiRateLimit, async (req
                     current_version_ids: currentVersionIds,
                     limit,
                     candidate_limit: candidateLimit,
+                    site_context: siteContext,
                 }),
                 signal: controller.signal,
             },
@@ -1337,12 +1392,15 @@ serviceRouter.post('/answer', requireServiceAuth, aiRateLimit, async (req, res) 
 
     const currentVersionIds = versions.rows.map((row) => row.id);
 
+    const siteContext = createSiteContext(identity.knowledgeSpaceSlug, body);
+
     const cacheKey = createAnswerCacheKey({
         knowledgeSpaceId: identity.knowledgeSpaceId,
         versionIds: currentVersionIds,
         query,
         limit,
         candidateLimit,
+        siteContext,
     });
 
     try {
