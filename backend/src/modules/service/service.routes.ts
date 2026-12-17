@@ -8,6 +8,7 @@ import { logger } from '../../config/logger.js';
 import { redis } from '../../db/redis.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { documentRateLimit, aiRateLimit } from '../../middleware/security.js';
+import { getGoogleIdentityToken } from '../../utils/google-cloud-auth.js';
 
 export const serviceRouter = Router();
 
@@ -750,13 +751,17 @@ serviceRouter.delete(
         }
 
         // Delete vectors before deleting relational metadata.
+        // Delete vectors before deleting relational metadata.
         try {
+            const identityToken = await getGoogleIdentityToken(env.AI_SERVICE_URL);
+
             const response = await fetch(
                 `${env.AI_SERVICE_URL.replace(/\/+$/, '')}/internal/v1/documents/delete`,
                 {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${identityToken}`,
                         'X-AI-Service-Key': env.AI_SERVICE_API_KEY,
                     },
                     body: JSON.stringify({
@@ -772,6 +777,7 @@ serviceRouter.delete(
                     { status: response.status, documentId },
                     'AI service vector deletion failed',
                 );
+
                 throw new ApiError(
                     502,
                     'VECTOR_DELETE_FAILED',
@@ -782,6 +788,7 @@ serviceRouter.delete(
             if (error instanceof ApiError) throw error;
 
             logger.error({ err: error, documentId }, 'AI service deletion request failed');
+
             throw new ApiError(
                 502,
                 'VECTOR_DELETE_FAILED',
@@ -1085,12 +1092,15 @@ serviceRouter.post('/retrieve', requireServiceAuth, aiRateLimit, async (req, res
     let response: Response;
 
     try {
+        const identityToken = await getGoogleIdentityToken(env.AI_SERVICE_URL);
+
         response = await fetch(
             `${env.AI_SERVICE_URL.replace(/\/+$/, '')}/internal/v1/retrieve`,
             {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${identityToken}`,
                     'X-AI-Service-Key': env.AI_SERVICE_API_KEY,
                 },
                 body: JSON.stringify({
@@ -1208,12 +1218,15 @@ serviceRouter.post('/answer/stream', requireServiceAuth, aiRateLimit, async (req
     res.once('close', abortOnDisconnect);
 
     try {
+
+        const identityToken = await getGoogleIdentityToken(env.AI_SERVICE_URL);
         const response = await fetch(
             `${env.AI_SERVICE_URL.replace(/\/+$/, '')}/internal/v1/answer/stream`,
             {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${identityToken}`,
                     'X-AI-Service-Key': env.AI_SERVICE_API_KEY,
                 },
                 body: JSON.stringify({
@@ -1418,12 +1431,15 @@ serviceRouter.post('/answer', requireServiceAuth, aiRateLimit, async (req, res) 
     let response: Response;
 
     try {
+        const identityToken = await getGoogleIdentityToken(env.AI_SERVICE_URL);
+
         response = await fetch(
             `${env.AI_SERVICE_URL.replace(/\/+$/, '')}/internal/v1/answer`,
             {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${identityToken}`,
                     'X-AI-Service-Key': env.AI_SERVICE_API_KEY,
                 },
                 body: JSON.stringify({
@@ -1440,7 +1456,6 @@ serviceRouter.post('/answer', requireServiceAuth, aiRateLimit, async (req, res) 
         logger.error({ err: error }, 'AI answer service unavailable');
         throw new ApiError(502, 'AI_SERVICE_UNAVAILABLE', 'Answer service unavailable');
     }
-
     const responseText = await response.text();
 
     if (!response.ok) {

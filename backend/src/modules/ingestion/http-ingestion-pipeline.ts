@@ -8,6 +8,7 @@ import type {
     IngestionPipeline,
     IngestionResult,
 } from './ingestion-pipeline.js';
+import { getGoogleIdentityToken } from '../../utils/google-cloud-auth.js';
 
 const aiServiceResponseSchema = z.object({
     success: z.literal(true),
@@ -63,12 +64,15 @@ export class HttpIngestionPipeline implements IngestionPipeline {
             throw new Error('Stored document checksum mismatch');
         }
 
+        const identityToken = await getGoogleIdentityToken(env.AI_SERVICE_URL);
+
         const response = await fetch(
             `${env.AI_SERVICE_URL.replace(/\/+$/, '')}/internal/v1/ingest`,
             {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/octet-stream',
+                    'Authorization': `Bearer ${identityToken}`,
                     'X-AI-Service-Key': env.AI_SERVICE_API_KEY,
                     'X-Knowledge-Space-Id': input.knowledgeSpaceId,
                     'X-Document-Id': input.documentId,
