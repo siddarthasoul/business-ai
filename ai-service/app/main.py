@@ -37,6 +37,7 @@ from app.services.retrieval_pipeline import retrieve_chunks
 from app.services.generation_service import generate_answer, stream_answer
 from app.services.embedding_service import embedding_service
 from app.services.vector_store import vector_store
+from app.services.reranker_service import reranker_service
 
 logger = logging.getLogger(__name__)
 
@@ -91,7 +92,22 @@ def validate_site_context(body: dict) -> dict:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    logger.info("Loading Sentence Transformer...")
+    await run_in_threadpool(
+        embedding_service.embed_documents,
+        ["startup warmup"],
+    )
+    logger.info("Sentence Transformer loaded successfully")
+
+    logger.info("Loading reranker...")
+    await run_in_threadpool(
+        reranker_service.model.predict,
+        [["startup warmup", "startup warmup"]],
+    )
+    logger.info("Reranker loaded successfully")
+
     await run_in_threadpool(vector_store.ensure_collection)
+
     try:
         yield
     finally:
@@ -109,7 +125,12 @@ MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 
 @app.get("/health")
 def health():
-    return {"success": True, "service": "ai-service"}
+    return {
+        "success": True,
+        "service": "ai-service",
+        "embedding_model": embedding_service.model_name,
+        "embedding_model_loaded": "model" in embedding_service.__dict__,
+    }
 
 
 @app.post("/internal/v1/ingest")
